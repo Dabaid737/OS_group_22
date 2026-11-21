@@ -218,7 +218,181 @@ init_main(void *arg)
     return 0;
 }
 
-//LAB4 function2 YOUR CODE
+//LAB4 function2 2512752
 
+static struct proc_struct *alloc_proc(void)
+{
+    struct proc_struct *proc = kmalloc(sizeof(*proc));
+    if (proc == NULL) {
+        return NULL;
+    }
+
+    memset(proc, 0, sizeof(*proc));
+    proc->state = PROC_UNINIT;
+    proc->pid = -1;
+    proc->pgdir = boot_pgdir_pa;
+    list_init(&proc->list_link);
+    list_init(&proc->hash_link);
+
+    return proc;
+}
+
+static int copy_mm(uint32_t clone_flags, struct proc_struct *proc)
+{
+    (void)clone_flags;
+    proc->mm = NULL;
+    return 0;
+}
+
+static void copy_thread(struct proc_struct *proc, uintptr_t esp,
+                        struct trapframe *tf)
+{
+    uintptr_t stack_top = proc->kstack + KSTACKSIZE;
+
+    proc->tf = (struct trapframe *)(stack_top - sizeof(*proc->tf));
+    *proc->tf = *tf;
+    proc->tf->gpr.a0 = 0;
+    proc->tf->gpr.sp = esp != 0 ? esp : (uintptr_t)proc->tf;
+
+    proc->context.ra = (uintptr_t)forkret;
+    proc->context.sp = (uintptr_t)proc->tf;
+}
+
+int do_fork(uint32_t clone_flags, uintptr_t stack, struct trapframe *tf)
+{
+    struct proc_struct *proc;
+    bool intr_flag;
+    int ret;
+    int pid;
+
+    if (nr_process >= MAX_PROCESS) {
+        return -E_NO_FREE_PROC;
+    }
+
+    proc = alloc_proc();
+    if (proc == NULL) {
+        return -E_NO_MEM;
+    }
+    proc->parent = current;
+
+    ret = setup_kstack(proc);
+    if (ret != 0) {
+        goto free_proc;
+    }
+
+    ret = copy_mm(clone_flags, proc);
+    if (ret != 0) {
+        goto free_kstack;
+    }
+    copy_thread(proc, stack, tf);
+
+    local_intr_save(intr_flag);
+    if (nr_process >= MAX_PROCESS) {
+        local_intr_restore(intr_flag);
+        ret = -E_NO_FREE_PROC;
+        goto free_kstack;
+    }
+
+    pid = get_pid();
+    proc->pid = pid;
+    list_add(&proc_list, &proc->list_link);
+    hash_proc(proc);
+    nr_process++;
+    local_intr_restore(intr_flag);
+
+    wakeup_proc(proc);
+    return pid;
+
+free_kstack:
+    put_kstack(proc);
+free_proc:
+    kfree(proc);
+    return ret;
+}
+
+int kernel_thread(int (*fn)(void *), void *arg, uint32_t clone_flags)
+{
+    struct trapframe tf;
+
+    memset(&tf, 0, sizeof(tf));
+    tf.gpr.s0 = (uintptr_t)fn;
+    tf.gpr.s1 = (uintptr_t)arg;
+    tf.epc = (uintptr_t)kernel_thread_entry;
+    tf.status = (read_csr(sstatus) | SSTATUS_SPP | SSTATUS_SPIE)
+                & ~(uintptr_t)SSTATUS_SIE;
+
+    return do_fork(clone_flags | CLONE_VM, 0, &tf);
+}
+
+void proc_init(void)
+{
+    int pid;
+
+    list_init(&proc_list);
+    for (int i = 0; i < HASH_LIST_SIZE; i++) {
+        list_init(&hash_list[i]);
+    }
+
+    idleproc = alloc_proc();
+    if (idleproc == NULL) {
+        panic("cannot allocate idleproc");
+    }
+
+    idleproc->pid = 0;
+    idleproc->state = PROC_RUNNABLE;
+    idleproc->kstack = (uintptr_t)bootstack;
+    idleproc->need_resched = 1;
+    memcpy(idleproc->name, "idle", sizeof("idle"));
+    nr_process = 1;
+    current = idleproc;
+
+    pid = kernel_thread(init_main, "Hello world!!", 0);
+    if (pid < 0) {
+        panic("cannot create initproc");
+    }
+
+    initproc = find_proc(pid);
+    if (initproc == NULL) {
+        panic("cannot find initproc");
+    }
+    memcpy(initproc->name, "init", sizeof("init"));
+}
 
 //LAB4 function3 YOUR CODE
+
+void
+cpu_idle(void)
+{
+    while (1) {
+        if (current->need_resched) {
+            schedule();
+        }
+    }
+}
+
+void
+proc_run(struct proc_struct *proc)
+{
+    if (proc == current) {
+        return;
+    }
+
+    bool intr_flag;
+    local_intr_save(intr_flag);
+    {
+        struct proc_struct *old = current;
+        current = proc;
+
+        // SATP format: [MODE:4][ASID:16][PPN:44] on RV64/Sv39.
+        // ASID is zero here, and pgdir is a physical page-table address.
+        uint64_t satp_value = ((uint64_t)SATP_MODE_SV39 << 60)
+                            | ((proc->pgdir >> RISCV_PGSHIFT) & SATP64_PPN);
+        write_csr(satp, satp_value);
+        flush_tlb();
+
+        // Kernel threads sharing a page table still have distinct contexts.
+        switch_to(&old->context, &proc->context);
+    }
+    // This runs when the old thread is switched back in.
+    local_intr_restore(intr_flag);
+}
