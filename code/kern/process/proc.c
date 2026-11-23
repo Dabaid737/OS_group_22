@@ -358,7 +358,7 @@ void proc_init(void)
     memcpy(initproc->name, "init", sizeof("init"));
 }
 
-//LAB4 function3 YOUR CODE
+//LAB4 function3 2511461
 
 void
 cpu_idle(void)
