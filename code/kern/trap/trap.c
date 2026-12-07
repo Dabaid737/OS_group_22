@@ -1,0 +1,284 @@
+#include <defs.h>
+#include <mmu.h>
+#include <memlayout.h>
+#include <clock.h>
+#include <trap.h>
+#include <riscv.h>
+#include <stdio.h>
+#include <assert.h>
+#include <console.h>
+#include <vmm.h>
+#include <kdebug.h>
+#include <unistd.h>
+#include <syscall.h>
+#include <error.h>
+#include <sched.h>
+#include <sync.h>
+#include <sbi.h>
+
+#define TICK_NUM 100
+
+static void print_ticks()
+{
+    cprintf("%d ticks\n", TICK_NUM);
+#ifdef DEBUG_GRADE
+    cprintf("End of Test.\n");
+    panic("EOT: kernel seems ok.");
+#endif
+}
+
+/* idt_init - initialize IDT to each of the entry points in kern/trap/vectors.S */
+void idt_init(void)
+{
+    extern void __alltraps(void);
+    /* Set sscratch register to 0, indicating to exception vector that we are
+     * presently executing in the kernel */
+    write_csr(sscratch, 0);
+    /* Set the exception vector address */
+    write_csr(stvec, &__alltraps);
+    /* Allow kernel to access user memory */
+    set_csr(sstatus, SSTATUS_SUM);
+}
+
+/* trap_in_kernel - test if trap happened in kernel */
+bool trap_in_kernel(struct trapframe *tf)
+{
+    return (tf->status & SSTATUS_SPP) != 0;
+}
+
+void print_trapframe(struct trapframe *tf)
+{
+    cprintf("trapframe at %p\n", tf);
+    // cprintf("trapframe at 0x%x\n", tf);
+    print_regs(&tf->gpr);
+    cprintf("  status   0x%08x\n", tf->status);
+    cprintf("  epc      0x%08x\n", tf->epc);
+    cprintf("  tval 0x%08x\n", tf->tval);
+    cprintf("  cause    0x%08x\n", tf->cause);
+}
+
+void print_regs(struct pushregs *gpr)
+{
+    cprintf("  zero     0x%08x\n", gpr->zero);
+    cprintf("  ra       0x%08x\n", gpr->ra);
+    cprintf("  sp       0x%08x\n", gpr->sp);
+    cprintf("  gp       0x%08x\n", gpr->gp);
+    cprintf("  tp       0x%08x\n", gpr->tp);
+    cprintf("  t0       0x%08x\n", gpr->t0);
+    cprintf("  t1       0x%08x\n", gpr->t1);
+    cprintf("  t2       0x%08x\n", gpr->t2);
+    cprintf("  s0       0x%08x\n", gpr->s0);
+    cprintf("  s1       0x%08x\n", gpr->s1);
+    cprintf("  a0       0x%08x\n", gpr->a0);
+    cprintf("  a1       0x%08x\n", gpr->a1);
+    cprintf("  a2       0x%08x\n", gpr->a2);
+    cprintf("  a3       0x%08x\n", gpr->a3);
+    cprintf("  a4       0x%08x\n", gpr->a4);
+    cprintf("  a5       0x%08x\n", gpr->a5);
+    cprintf("  a6       0x%08x\n", gpr->a6);
+    cprintf("  a7       0x%08x\n", gpr->a7);
+    cprintf("  s2       0x%08x\n", gpr->s2);
+    cprintf("  s3       0x%08x\n", gpr->s3);
+    cprintf("  s4       0x%08x\n", gpr->s4);
+    cprintf("  s5       0x%08x\n", gpr->s5);
+    cprintf("  s6       0x%08x\n", gpr->s6);
+    cprintf("  s7       0x%08x\n", gpr->s7);
+    cprintf("  s8       0x%08x\n", gpr->s8);
+    cprintf("  s9       0x%08x\n", gpr->s9);
+    cprintf("  s10      0x%08x\n", gpr->s10);
+    cprintf("  s11      0x%08x\n", gpr->s11);
+    cprintf("  t3       0x%08x\n", gpr->t3);
+    cprintf("  t4       0x%08x\n", gpr->t4);
+    cprintf("  t5       0x%08x\n", gpr->t5);
+    cprintf("  t6       0x%08x\n", gpr->t6);
+}
+
+extern struct mm_struct *check_mm_struct;
+
+//lab3 interrupt dispatch and timer rearming
+#ifndef SHUTDOWN_AFTER
+#define SHUTDOWN_AFTER 0
+#endif
+
+/* C：中断分类与时钟处理。保留现场，返回后由入口汇编恢复执行。 */
+void interrupt_handler(struct trapframe *tf) {
+    /* 去掉最高位的中断标记，只用局部变量保存具体原因号。 */
+    uintptr_t cause = tf->cause & ~((uintptr_t)1 << 63);
+
+    switch (cause) {
+    case IRQ_U_SOFT:
+        cprintf("User software interrupt\n");
+        break;
+    case IRQ_S_SOFT:
+        cprintf("Supervisor software interrupt\n");
+        break;
+    case IRQ_H_SOFT:
+        cprintf("Hypervisor software interrupt\n");
+        break;
+    case IRQ_M_SOFT:
+        cprintf("Machine software interrupt\n");
+        break;
+    case IRQ_U_TIMER:
+        cprintf("User timer interrupt\n");
+        break;
+    case IRQ_S_TIMER:
+        /* SBI 定时接口设置一次事件，每次处理中断后重新预约下一次。 */
+        clock_set_next_event();
+        ticks++;
+        if (current != NULL) {
+            current->need_resched = 1;
+        }
+
+        if (ticks % TICK_NUM == 0) {
+            print_ticks();
+            /* Lab4 默认持续运行；显式设置正数时才启用 Lab3 的定时关机。 */
+            if (SHUTDOWN_AFTER > 0 && ticks / TICK_NUM >= SHUTDOWN_AFTER) {
+                sbi_shutdown();
+            }
+        }
+        break;
+    case IRQ_H_TIMER:
+        cprintf("Hypervisor timer interrupt\n");
+        break;
+    case IRQ_M_TIMER:
+        cprintf("Machine timer interrupt\n");
+        break;
+    case IRQ_U_EXT:
+        cprintf("User external interrupt\n");
+        break;
+    case IRQ_S_EXT:
+        cprintf("Supervisor external interrupt\n");
+        break;
+    case IRQ_H_EXT:
+        cprintf("Hypervisor external interrupt\n");
+        break;
+    case IRQ_M_EXT:
+        cprintf("Machine external interrupt\n");
+        break;
+    default:
+        cprintf("Unknown interrupt: cause %lu\n", (unsigned long)cause);
+        print_trapframe(tf);
+        break;
+    }
+}
+
+void exception_handler(struct trapframe *tf)
+{
+    //lab5 function1 YOUR CODE update exception_handler
+    if (tf->cause == CAUSE_USER_ECALL && !trap_in_kernel(tf)) {
+        /* ecall is always 32 bits, even when compressed instructions are used.
+         * Advance before fork copies the frame or exec replaces its entry. */
+        tf->epc += 4;
+        syscall();
+        return;
+    }
+
+    if (tf->cause == CAUSE_STORE_PAGE_FAULT && !trap_in_kernel(tf) &&
+        current != NULL && current->mm != NULL) {
+        int ret = cow_resolve(current->mm, tf->tval);
+        if (ret == 0) {
+            /* Retry the faulting store, including compressed instructions. */
+            return;
+        }
+        if (ret == -E_NO_MEM) {
+            do_exit(ret);
+            return;
+        }
+        /* Not a legal COW store: retain the existing user exception path. */
+    }
+
+    if (!trap_in_kernel(tf)) {
+        print_trapframe(tf);
+        do_exit(-E_KILLED);
+        return;
+    }
+
+    // Lab3 instruction-length handling for supervisor code.
+    switch (tf->cause) {
+    case CAUSE_ILLEGAL_INSTRUCTION: {
+        cprintf("Illegal instruction at 0x%llx\n", (unsigned long long)tf->epc);
+        const volatile uint16_t *insn = (const volatile uint16_t *)tf->epc;
+        uint16_t first = insn[0];
+        if ((first & 0x3) != 0x3) {
+            tf->epc += 2;
+            return;
+        }
+        if ((first & 0x1f) != 0x1f) {
+            tf->epc += 4;
+            return;
+        }
+        break;
+    }
+    case CAUSE_BREAKPOINT: {
+        cprintf("Breakpoint at 0x%llx\n", (unsigned long long)tf->epc);
+        const volatile uint16_t *insn = (const volatile uint16_t *)tf->epc;
+        uint16_t first = insn[0];
+        if (first == MATCH_C_EBREAK) {
+            tf->epc += 2;
+            return;
+        }
+        if (first == (MATCH_EBREAK & 0xffff) && insn[1] == (MATCH_EBREAK >> 16)) {
+            tf->epc += 4;
+            return;
+        }
+        break;
+    }
+    default:
+        break;
+    }
+
+    print_trapframe(tf);
+    panic("unhandled supervisor exception");
+}
+
+
+static inline void trap_dispatch(struct trapframe *tf)
+{
+    if ((intptr_t)tf->cause < 0)
+    {
+        // interrupts
+        interrupt_handler(tf);
+    }
+    else
+    {
+        // exceptions
+        exception_handler(tf);
+    }
+}
+
+/* *
+ * trap - handles or dispatches an exception/interrupt. if and when trap() returns,
+ * the code in kern/trap/trapentry.S restores the old CPU state saved in the
+ * trapframe and then uses the iret instruction to return from the exception.
+ * */
+void trap(struct trapframe *tf)
+{
+    // dispatch based on what type of trap occurred
+    //    cputs("some trap");
+    if (current == NULL)
+    {
+        trap_dispatch(tf);
+    }
+    else
+    {
+        struct trapframe *otf = current->tf;
+        current->tf = tf;
+
+        bool in_kernel = trap_in_kernel(tf);
+
+        trap_dispatch(tf);
+
+        current->tf = otf;
+        if (!in_kernel)
+        {
+            if (current->flags & PF_EXITING)
+            {
+                do_exit(-E_KILLED);
+            }
+            if (current->need_resched)
+            {
+                schedule();
+            }
+        }
+    }
+}

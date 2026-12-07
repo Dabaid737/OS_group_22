@@ -1,0 +1,19 @@
++ cc kern/mm/vmm.c
++ ld bin/kernel
+riscv64-unknown-elf-ld: obj/kern/trap/trap.o: in function `exception_handler':
+/home/zhang_yijun/lab5/kern/trap/trap.c:232: undefined reference to `do_exit'
+riscv64-unknown-elf-ld: obj/kern/trap/trap.o: in function `trap_dispatch':
+/home/zhang_yijun/lab5/kern/trap/trap.c:240: undefined reference to `do_exit'
+riscv64-unknown-elf-ld: obj/kern/process/entry.o: in function `.L0 ':
+/home/zhang_yijun/lab5/kern/process/entry.S:7: undefined reference to `do_exit'
+riscv64-unknown-elf-ld: obj/kern/process/proc.o: in function `init_main':
+/home/zhang_yijun/lab5/kern/process/proc.c:747: undefined reference to `do_wait'
+riscv64-unknown-elf-ld: obj/kern/syscall/syscall.o: in function `sys_kill':
+/home/zhang_yijun/lab5/kern/syscall/syscall.c:101: undefined reference to `do_kill'
+riscv64-unknown-elf-ld: obj/kern/syscall/syscall.o: in function `sys_yield':
+/home/zhang_yijun/lab5/kern/syscall/syscall.c:81: undefined reference to `do_yield'
+riscv64-unknown-elf-ld: obj/kern/syscall/syscall.o: in function `sys_wait':
+/home/zhang_yijun/lab5/kern/syscall/syscall.c:65: undefined reference to `do_wait'
+riscv64-unknown-elf-ld: obj/kern/syscall/syscall.o: in function `sys_exit':
+/home/zhang_yijun/lab5/kern/syscall/syscall.c:51: undefined reference to `do_exit'
+make: *** [Makefile:172: bin/kernel] Error 1

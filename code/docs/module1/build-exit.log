@@ -1,0 +1,5 @@
+$ make -j2 build-exit
++ cc kern/process/proc.c
++ ld bin/kernel
+
+exit status: 0

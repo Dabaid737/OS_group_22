@@ -1,0 +1,234 @@
+RISC-V uCore Lab5：成员 A / 模块一交付规格与验收说明
+
+本次交付完成系统调用接线、用户 ABI 修正和双栈恢复防护。
+当前工程仍缺 do_exit、do_wait、do_yield、do_kill 的实现，copy_mm 的用户态路径
+仍返回 -E_UNIMP。因此完整工程链接、真实父子进程返回和进程回收尚未通过验收。
+下面明确区分实际源码行为、隔离验证和其他模块的联调条件。
+
+一、源码与接口
+
+生产代码：
+  kern/trap/trap.c          增加来自 U 态的 CAUSE_USER_ECALL 分支。
+  kern/syscall/syscall.c    完成九个处理函数及分发表、边界校验、返回值写回。
+  kern/trap/trapentry.S     复核双栈恢复，保证写回 sstatus 时 SIE 仍为零。
+  user/libs/syscall.c       使用固定参数、绑定 a0..a5 的 XLEN 宽寄存器约束。
+  user/libs/syscall.h       自包含 defs.h，补充 sys_exec 声明。
+
+保留 trap.c 和 syscall.c 中的 lab5 function1 标注。使用既有的 SAVE_ALL、
+RESTORE_ALL、forkrets、__trapret、copy_thread、kernel_execve 和装载器。
+进程管理与地址空间复制的现有实现未作替换。
+
+测试交付：
+  tools/test_lab5.c         保留现有测试入口，扩展异常路径的编号与 epc 检查。
+  tools/test_module1.c      原生分发测试；使用真实 syscall.c、vmm.c 的 VMA 检查，
+                           对进程操作、PTE 查询使用记录参数的测试替身。
+  user/syscalltest.c        实际 U 态测试编号、负返回值、坏地址、失败 exec 等。
+  user/exectest.c           构造小型 RV64 ELF，经 SYS_exec 成功替换后核对 a0、sp。
+  tools/module1_fixture.c   仅用于缺依赖时的隔离启动；不提供真实进程回收。
+  tools/check_module1.py    临时复制工程、构建、注入现有测试、QEMU、双 GDB、日志。
+
+二、异常与分发分支
+
+前置条件：trap() 已把本次现场安装到 current->tf；当前进程及现场非空。
+trapframe 的 32 个通用寄存器槽、status、epc、tval、cause 共占 36 * 8 = 288 字节。
+编译期断言核对结构大小以及 status、epc 的偏移，防止 C 与汇编布局不一致。
+
+条件                                      行为
+CAUSE_USER_ECALL 且 trap_in_kernel(tf)==0   先 tf->epc += 4，再 syscall()，最后返回。
+其他 U 态同步异常                         沿用 print_trapframe + do_exit(-E_KILLED)。
+S 态非法指令、断点                        沿用既有指令长度处理。
+其他 S 态同步异常                         沿用打印现场并 panic 的路径。
+所有中断                                 沿用既有中断分类、定时、调度流程。
+
+syscall() 从 current->tf 读取：a0 是完整 uint64_t 调用编号，a1..a5 是五个参数。
+目前 NUM_SYSCALLS=32（由数组大小计算，不在分发代码中硬编码）。
+先比较 num < NUM_SYSCALLS，成立后才读取表项；空表项返回 -E_INVAL。
+0、SYS_clone=5 等空项、32 及以上、UINT64_MAX、0x100000012 都返回 -E_INVAL。
+有效处理函数返回 int，先转换为 intptr_t，再转换为 uintptr_t 写回本次 tf->gpr.a0。
+所以 -E_INVAL 在用户寄存器中是 0xfffffffffffffffd，不会被零扩展或窄化编号。
+参数指针和 size_t 保持 64 位；只有整数接口的参数按其签名转换为 int。
+
+三、各系统调用规格
+
+编号  处理函数      输入(a1 起)                     内核行为 / 返回
+1     sys_exit      error_code                      do_exit((int)error_code)。
+2     sys_fork      无                              do_fork(0, tf->gpr.sp, tf)。
+3     sys_wait      pid, int *store                 验证可选 store，do_wait((int)pid, store)。
+4     sys_exec      name, len, binary, size          验证两个读区间，按此顺序调用 do_execve。
+10    sys_yield     无                              do_yield()。
+12    sys_kill      pid                             do_kill((int)pid)。
+18    sys_getpid    无                              返回 current->pid。
+30    sys_putc      c                               cputchar((int)c)，返回 0。
+31    sys_pgdir     无                              展示当前实际用户页映射，成功返回 0。
+
+fork：
+  flags 固定为 0，不接受用户通过多余寄存器传入 CLONE_VM。
+  分发之前已经推进 epc；copy_thread 复用该现场，并把子进程 a0 设置成 0。
+  父进程的 a0 接收 do_fork 返回的正 pid 或负错误码，子进程从 ecall 下一条指令继续。
+  当前真实 copy_mm 尚未实现用户地址空间复制，成功父子路径仍是联调依赖。
+
+wait：
+  pid 转换为 int；0 的“任意子进程”、正 pid 的选择和等待由 do_wait 实现。
+  store==NULL 时直接传入 NULL；否则以 sizeof(int)（本工程为 4）检查整个写区间。
+  跨页指针必须两页都可写；用户区外、溢出、VMA 不可写、保护页、缺页或 PTE
+  缺少 V/U/R/W 任一位都返回 -E_INVAL，且不会调用 do_wait 或提前回收子进程。
+  保留 do_wait 的用户指针接口，不能传入未经约定的内核栈临时变量代替用户指针。
+  状态码的真正写回层是 do_wait，要求其使用
+      copy_to_user(current->mm, code_store, &exit_code, sizeof(exit_code))
+  并处理失败，不可直接解引用用户 store。当前 do_wait 缺失，此项安全回写与回收
+  尚未实现/验收；sys_wait 已完成前置的 VMA 与实际映射校验。
+
+exec：
+  name/len 与 binary/size 都按原始 64 位值验证，长度为零返回 -E_INVAL。
+  检查完整传入名称区间后，仍向 do_execve 转交原长度；名称截短由既有实现负责。
+  失败返回负错误码，保留本次 epc+4 和旧用户栈。
+  成功时装载器原位重建 current->tf，提供新入口、新用户栈和 SPP=0、SIE=0、SPIE=1。
+  syscall() 只写回 a0=0，不再增加 epc 或覆盖装载器的栈和入口。
+  exectest 已在隔离环境中通过真实 do_execve/load_icode 成功替换路径。
+
+exit / yield / kill：
+  成功 exit 必须在进程模块中进入僵尸与回收流程，不能返回旧用户程序。
+  yield 把重调度请求交给既有 do_yield 和 trap() 返回处的 schedule()。
+  kill 的进程检查、PF_EXITING、唤醒和后续退出由 do_kill 负责。
+  本次不在系统调用层复制调度、退出或回收逻辑。
+
+pgdir：
+  current->mm==NULL 或 mm->pgdir==NULL 返回 -E_INVAL。
+  遍历 [USERBASE, USERTOP) 的实际 4 KiB PTE，使用 get_pte(..., create=0)，不分配页表。
+  缺少整张末级页表时跳到下一个 PTSIZE 边界；忽略无效页、非用户页和非叶项。
+  有效叶项要求 V/U、R 或 X，且 W 存在时必须同时有 R（RISC-V 有效叶项约束）。
+  每行显示虚拟页半开区间、实际物理页地址，以及 PTE 的 r/w/x/u 权限。
+  不用 VMA 的 VM_* 位冒充实际页表权限。当前 get_pte 与装载器使用 4 KiB 用户页。
+
+四、用户缓冲区与封装 ABI
+
+区间检查顺序：
+  1. len 非零，并检查 len <= UINTPTR_MAX - start，避免端点加法溢出。
+  2. 当前用户 mm、pgdir 非空；调用 user_mem_check 检查用户范围、VMA 权限及栈保护页。
+  3. 从 ROUNDDOWN(start, PGSIZE) 到 start+len 逐页调用 get_pte，读要求 V/U/R，
+     写要求 V/U/R/W。缺少实际映射即返回参数错误，不在系统调用层触发缺页装入。
+  4. 拥有实际写回操作的处理层须使用安全用户复制接口（wait 的依赖见上文）。
+
+用户 syscall 辅助函数采用固定 num + 5 个 uintptr_t 参数，返回 intptr_t。
+每个包装只传实际值，其余位置显式为零。sys_exec 的 a5 同样为零。
+局部寄存器变量绑定 a0..a5，均使用 +r 输入输出约束；ecall 使用 volatile 和 memory
+clobber。所有操作数均为 XLEN，避免原实现 sd 写入 32 位 int 的栈覆盖问题。
+移除不定参读取，避免在调用方没有提供参数时读取 va_arg，或把 int 当 uint64_t 读取。
+回到 C 后，公开包装函数再显式转换为 int；负错误码在寄存器和 C 返回值中均保留。
+
+五、异常返回的双栈约定
+
+SAVE_ALL：
+  U 态进入时，以 sscratch 中的当前内核栈顶换入 sp，把用户 sp 保存到第 2 槽。
+  S 态进入时 sscratch 为 0，继续使用当前内核 sp，仍把被中断的 sp 保存到第 2 槽。
+  保存完现场后 sscratch 清零，保证嵌套内核异常使用当前内核栈。
+
+RESTORE_ALL / __trapret：
+  先清当前 SSTATUS_SIE；读取保存的 status 和 epc，并对将写回的 status 清 SIE。
+  由保存的 SSTATUS_SPP 决定：回 S 态时 sscratch=0；回 U 态时
+  sscratch=frame_address+288，即本进程内核栈顶。
+  随后写回 sstatus、sepc，恢复通用寄存器，最后才从第 2 槽恢复 sp，并执行 sret。
+  SPIE 保留，由 sret 完成中断状态切换；恢复现场期间不提前开启当前中断。
+
+forkrets：
+  直接把 a0 中的 trapframe 地址移入 sp，跳转 __trapret。
+  copy_thread 与 kernel_execve 都将首个现场放在 kstack+KSTACKSIZE-288；
+  故首次进入 U 态与普通 U 态系统调用返回使用同一个内核栈顶计算。
+  kernel_execve 直接进入 forkrets 时即使当前中断原先开启，也先由 RESTORE_ALL 屏蔽。
+
+六、实测结论（2026-11-28，Asia/Shanghai）
+
+环境：SiFive GCC 10.2.0、GDB 10.1、QEMU 4.1.1、virt / OpenSBI 默认固件。
+精确时间、工具版本和改动源码哈希见 environment.txt；完整构建输入哈希见
+sources.sha256（可在根目录运行 sha256sum -c docs/module1/sources.sha256）。
+逐项结论见 summary.txt；五个生产文件的统一补丁见 source.patch。
+
+项目                         本次结果与通过条件
+工程 make -j2                BLOCKED：修改的文件编译通过，链接缺四个 do_* 定义。
+工程 make grade              BLOCKED：原有注入成功，同样在链接阶段失败，见 grade.log。
+原生分发测试                 PASS：59 项断言，见 native.log；进程操作为记录参数的替身。
+隔离 hello                   PASS：Hello world!!. / I am process 2. / hello pass.
+隔离 pgdir                   PASS：用户 text 为 r-xu、用户栈为 rw-u，pgdir pass.
+隔离 syscalltest             PASS：编号、负返回、坏地址、失败 exec、让出请求、输出。
+隔离 exectest                PASS：真实成功 exec 后新程序确认 a0=0、sp=0x80000000。
+隔离 exit                    BLOCKED：用户 fork 返回 -20，pid>0 断言失败。
+隔离 badarg                  BLOCKED：用户 fork 无法成功，后续父子/状态回写未完成。
+双 GDB                       PASS：用户实参/返回、内核分发、首入与普通返回的双栈约定。
+
+隔离环境说明：
+  check_module1.py 把源码复制到独立临时目录，再用 tools/inject.py 注入原有测试。
+  仅在明确缺少上述四个依赖时，将 tools/module1_fixture.c 复制到临时 kern/test。
+  桩让 init 等待并运行真实 user_main / kernel_execve / do_execve / load_icode，
+  用真实 SAVE_ALL / RESTORE_ALL 和硬件 ecall/sret；do_exit 输出退出码后关机。
+  桩不回收进程、不实现用户 fork、不复制 wait 状态；不计为完整进程管理验收。
+  日志中的 [Test Process Control] PASS 在隔离模式下依赖这些桩，不是实际生命周期通过。
+  正常 Makefile 不会把 tools/module1_fixture.c 编入生产内核。
+
+正常日志示例（完整原文见 qemu-*.log）：
+  [Test Syscall] PASS
+  kernel_execve: pid = 2, name = "hello".
+  Hello world!!.
+  I am process 2.
+  hello pass.
+  [module1 fixture] do_exit(0), shutdown without reaping
+
+  kernel_execve: pid = 2, name = "exectest".
+  exec replacement pass.
+  [module1 fixture] do_exit(0), shutdown without reaping
+
+七、双 GDB 观测与通过条件
+
+两次独立的 GDB/QEMU 会话使用同一份已构建镜像，各有独立 GDB 端口。
+第一会话载入用户 ELF 符号，在 ecall 前和后 4 字节处停止；第二会话观察内核。
+脚本自动从反汇编定位 ecall / sret 地址，无需依赖手写的内核地址。
+
+本次关键快照（地址随代码大小变化，以日志为准）：
+  用户 getpid ecall：pc=0x800150，a0=0x12，a1..a5=0，sp=0x7fffffd0。
+  内核入口：cause=8，保存的 epc=0x800150，sscratch=0，sp 在当前内核栈内。
+  内核分发：保存的 epc=0x800154；返回后保存的 a0=2。
+  普通返回 sret 前：a0=2，sepc=0x800154，sstatus=0x8000000000046020，
+                   sscratch=0xffffffffc04d5000，sp=0x7fffffd0。
+  用户返回：pc=0x800154，a0=2，sp=0x7fffffd0。
+  高位编号：分发前保存 a0=0x100000012；sret 前 a0=0xfffffffffffffffd。
+  首个用户进程：tf=0xffffffffc04d4ee0，sp=0x80000000，sepc=0x800020，
+                sscratch=0xffffffffc04d5000，sstatus 的 SPP/SIE 都为 0。
+  首个内核线程：保存的 SPP=1；sret 前 sscratch=0，sp 恢复为保存的内核 sp。
+
+第一会话还核对：
+  wait(-1,NULL)：a1=0xffffffffffffffff，返回完整 a0=0xfffffffffffffffe。
+  wait(0,0xc0000000)：a2 保持该地址，其余未用参数为 0，返回 -E_INVAL。
+  exec(..., binary=-8, size=16)：a3=0xfffffffffffffff8，a4=16，a5=0，返回 -E_INVAL。
+
+QEMU 4.1.1 的限制：在 U 态停止时无法经该 GDB stub 读取特权 CSR 或内核虚拟内存。
+因此在 S 态、sret 之前核对 sepc/sstatus/sscratch 和 current->tf，在 U 态只核对
+可访问的参数、结果、pc、sp。使用 always-inserted 断点跨越 sret，避免 U 态重新插入
+内核断点时的地址转换失败。GDB 脚本内的 if 检查失败会退出 1，原始输出已保存。
+
+八、复现命令与联调清单
+
+在工程根目录执行：
+  make -j2
+  make grade
+  python3 tools/check_module1.py --logs /tmp/lab5-module1-rerun --keep
+
+第三条命令完成隔离构建、现有测试注入、六个程序、两个 GDB 会话；--keep 保留可调试
+镜像和源码，路径写在 summary.txt。去掉 --keep 会自动删除该临时副本。
+可用环境变量 GCCPREFIX、QEMU、HOSTCC 选择工具链，Python 需支持 zoneinfo。
+退出状态：0=完整生产联调通过；1=验收发生实际失败；2=模块检查通过但生产依赖未齐。
+本次脚本退出状态为 2；make 与 make grade 均为 2。不得将它们记为整体验收通过。
+完整生产内核完成后会保持 idle；脚本只在已出现 init check memory pass. 时接受此后超时。
+
+其他模块合入后必须完成：
+  1. do_exit/do_wait/do_yield/do_kill 的真实实现与链接。
+  2. copy_mm、dup_mmap、copy_range 等用户地址空间复制，正常 fork 的资源失败回滚。
+  3. do_wait 的安全 copy_to_user、NULL 分支、pid=0/正 pid 选择与僵尸回收；
+     无效指针不能提前消费子进程。需要等待后仍保持用户内存校验条件。
+  4. 重跑 exit：父进程得到正 pid、子进程得到 0、waitpid 读回 -0x10384，
+     再次 wait 失败，出现 exit pass.，最终 all user-mode processes have quit. / 
+     init check memory pass.。
+  5. 重跑 badarg：错误 pid 与 0xc0000000 指针被拒绝，之后合法 wait 仍能读回
+     0xbeaf，出现 badarg pass. 和进程/内存回收通过信息。
+  6. 重跑 make grade 和同一验收脚本，核对真实 kill / yield / 调度与回收路径。
+
+本交付不以桩函数的关机替代真实回收通过条件。exit/badarg 的原始失败输出已保留，
+可在进程模块合入后直接与上述期望输出对照。

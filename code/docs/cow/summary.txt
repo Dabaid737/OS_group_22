@@ -1,0 +1,12 @@
+[COW] parent first: pte=2013bf1b -> 2013d2df ref=2 -> 1+1 free_delta=-1 epc=800102 -> 800102
+[COW] child first: pte=2013bf1b -> 2013d2df ref=2 -> 1+1 free_delta=-1 epc=800102 -> 800102
+[COW] PASS invalid/VMA/guard/read/fetch/no-mm: pte=2013b913 ref=1 free_delta=0 epc unchanged
+[COW] PASS lock revalidation: writable with same/new PPN; unmapped table reclaimed
+[COW] PASS copy_to_user: cross-page isolation, full preflight, no bytes on second-page OOM
+[COW] PASS OOM: allocation exhausted; exit=-4 pte=2013bd13 ref=2; insertion failure freed unpublished page
+[COW] PASS repeated sharing/reclaim: ref=3 -> 2 -> 1; free=31507 (baseline=31507)
+[COW] PASS hardware store retry: store_pc=800000 next_ecall_epc=800010 private=804f6000 peer=804ef000
+[COW] PASS all A checks; final free=31507 baseline=31507 (process lifecycle is a fixture)
+PASS GDB: real user store faults at 0x800000 and retries that instruction
+NOT VERIFIED: member-C fork/CLONE_VM and real exit/wait/reaping remain production dependencies
+Temporary integration tree: /tmp/lab5-cow-fuvs3saw/tree

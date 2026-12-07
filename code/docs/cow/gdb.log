@@ -1,0 +1,21 @@
+The target architecture is set to "riscv:rv64".
+0x0000000000001000 in ?? ()
+Breakpoint 1 at 0xffffffffc0200d3c: file kern/trap/trap.c, line 168.
+
+Breakpoint 1, trap_in_kernel (tf=<optimized out>) at kern/trap/trap.c:168
+168	    if (tf->cause == CAUSE_USER_ECALL && !trap_in_kernel(tf)) {
+BEFORE store fault: cause=15 tval=0x200040 epc=0x800000 pte=0x2013bd13 ref=2 free=31498
+Temporary breakpoint 2 at 0xffffffffc0203f42: file kern/mm/vmm.c, line 302.
+
+Temporary breakpoint 2, cow_resolve (mm=0xffffffffc04eb010, addr=2097216) at kern/mm/vmm.c:302
+302	    if (mm == NULL || !USER_ACCESS(addr, addr + 1)) {
+exception_handler (tf=0xffffffffc02e9ee0 <kernel_stack+7904>) at kern/trap/trap.c:179
+179	        if (ret == 0) {
+Value returned is $1 = 0
+trap (tf=<optimized out>) at kern/trap/trap.c:271
+271	        current->tf = otf;
+AFTER store fault: epc=0x800000 pte=0x2013d8d7 old_ref=1 free=31497
+PASS hardware fault GDB: original epc, private PPN, flags, refs, free count
+[Inferior 1 (process 1) detached]
+
+exit status: 0

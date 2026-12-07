@@ -1,0 +1,59 @@
+$ riscv64-unknown-elf-gdb -q -nx -batch -x /tmp/lab5-cow-module1-final/gdb-kernel.gdb
+The target architecture is set to "riscv:rv64".
+0x0000000000001000 in ?? ()
+Temporary breakpoint 1 at 0xffffffffc0200f70: file kern/trap/trapentry.S, line 144.
+
+Temporary breakpoint 1, forkrets () at kern/trap/trapentry.S:144
+144	    move sp, a0
+KERNEL first frame: tf=0xffffffffc04d2ee0 saved_status=0x8000000000046120 saved_sp=0xffffffffc04d2ee0 epc=0xffffffffc0203f0c
+Temporary breakpoint 2 at 0xffffffffc0200f6c: file kern/trap/trapentry.S, line 139.
+
+Temporary breakpoint 2, __trapret () at kern/trap/trapentry.S:139
+139	    sret
+KERNEL sret: sp=0xffffffffc04d2ee0 sstatus=0x8000000000046120 sepc=0xffffffffc0203f0c sscratch=0
+Temporary breakpoint 3 at 0xffffffffc0200f70: file kern/trap/trapentry.S, line 144.
+
+Temporary breakpoint 3, forkrets () at kern/trap/trapentry.S:144
+144	    move sp, a0
+USER first frame: tf=0xffffffffc04d4ee0 saved_status=0x8000000000046020 saved_sp=0x80000000 entry=0x800020
+Temporary breakpoint 4 at 0xffffffffc0200f6c: file kern/trap/trapentry.S, line 139.
+
+Temporary breakpoint 4, __trapret () at kern/trap/trapentry.S:139
+139	    sret
+USER first sret: sp=0x80000000 sstatus=0x8000000000046020 sepc=0x800020 sscratch=0xffffffffc04d5000
+Temporary breakpoint 5 at 0xffffffffc0200cce: file kern/trap/trap.c, line 168.
+0x0000000000800020 in ?? ()
+
+Temporary breakpoint 5, exception_handler (tf=0xffffffffc04d4ee0) at kern/trap/trap.c:168
+168	    if (tf->cause == CAUSE_USER_ECALL && !trap_in_kernel(tf)) {
+KERNEL ecall: tf=0xffffffffc04d4ee0 cause=0x8 epc=0x800150 saved_a0=0x12 a1=0 a2=0 a3=0 a4=0 a5=0 saved_sp=0x7fffffd0 sp=0xffffffffc04d4ec0 sstatus=0x8000000000046020 sscratch=0
+Temporary breakpoint 6 at 0xffffffffc0204f30: file kern/syscall/syscall.c, line 153.
+
+Temporary breakpoint 6, syscall () at kern/syscall/syscall.c:153
+153	    assert(current != NULL && current->tf != NULL);
+KERNEL dispatch: epc=0x800154 saved_a0=0x12
+trap (tf=<optimized out>) at kern/trap/trap.c:271
+271	        current->tf = otf;
+KERNEL result: saved_a0=0x2 epc=0x800154
+Temporary breakpoint 7 at 0xffffffffc0200f6c: file kern/trap/trapentry.S, line 139.
+
+Temporary breakpoint 7, __trapret () at kern/trap/trapentry.S:139
+139	    sret
+KERNEL syscall sret: a0=0x2 sepc=0x800154 sstatus=0x8000000000046020 sscratch=0xffffffffc04d5000 sp=0x7fffffd0
+Hardware assisted breakpoint 8 at 0xffffffffc0204f30: file kern/syscall/syscall.c, line 153.
+0x0000000000800154 in ?? ()
+
+Temporary breakpoint 8, syscall () at kern/syscall/syscall.c:153
+153	    assert(current != NULL && current->tf != NULL);
+KERNEL high ID: saved_a0=0x100000012 epc=0x80061c cause=0x8
+trap (tf=<optimized out>) at kern/trap/trap.c:271
+271	        current->tf = otf;
+Temporary breakpoint 9 at 0xffffffffc0200f6c: file kern/trap/trapentry.S, line 139.
+
+Temporary breakpoint 9, __trapret () at kern/trap/trapentry.S:139
+139	    sret
+KERNEL high ID sret: a0=0xfffffffffffffffd sepc=0x80061c sstatus=0x8000000000046020 sscratch=0xffffffffc04d5000 sp=0x7fffffd0
+PASS kernel GDB
+[Inferior 1 (process 1) detached]
+
+exit status: 0
