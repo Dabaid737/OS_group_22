@@ -1,0 +1,5 @@
+Acceptance time: 2026-11-28T15:04:53.631061+08:00
+Source: /home/zhang_yijun/lab5
+riscv64-unknown-elf-gcc (SiFive GCC-Metal 10.2.0-2020.12.8) 10.2.0
+GNU gdb (SiFive GDB-Metal 10.1.0-2020.12.7) 10.1
+QEMU emulator version 4.1.1

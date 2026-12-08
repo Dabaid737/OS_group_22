@@ -1,0 +1,16 @@
+Acceptance time: 2026-11-28T14:00:18.208890+08:00
+Source: /home/zhang_yijun/lab5
+riscv64-unknown-elf-gcc (SiFive GCC-Metal 10.2.0-2020.12.8) 10.2.0
+GNU gdb (SiFive GDB-Metal 10.1.0-2020.12.7) 10.1
+QEMU emulator version 4.1.1
+2da6353f1d4b80e3625f5b8d2d4b226d392cd2c19a2b626831df92f558d1e964  kern/trap/trap.c
+80e51d44aa33de2a96b33b64b0d8c420938c8a8b8d791787724ca7ae1760dfb7  kern/trap/trapentry.S
+ebf8c31c6714daa5846899df123bba7e6e7f60b2fe4c6cf62d1a1336842ee929  kern/syscall/syscall.c
+5cb6fa376f1fe0f94f456178d1816c2bad8e2d5bf9fc7638c50325a4e3490ac2  user/libs/syscall.c
+fa3a5df968891fd72d5abb5df28c9900763da05c54a8e7c949dc1426706109ed  user/libs/syscall.h
+b6769dc8ec86a746c715db06541bd596acecb73f2e276f6faaee0d64dc11fa2c  tools/test_lab5.c
+c1176ebbf2c20d63fedb2cc1fabb6710a85a9e7c82cbcfa34d3a6cd5dd5f038c  user/syscalltest.c
+22177b2ff4d5c9fac537ac8533a2dec93482443d1f57cac0a3cdadc7b10de8a2  user/exectest.c
+2be4f76a6e6102bc2f6144dcd8da36435b6fdedb25a5cfecc420a6beb03c91f9  tools/test_module1.c
+7aaa5b5ffe6702e8d64c5ee64ab5f4e8f6d59ba91f76fe9e3d6b068d96e6d88e  tools/module1_fixture.c
+434753ca2e0c0f15cdfcc752b71f9862e5059b269762e711886978b277cbc859  tools/check_module1.py

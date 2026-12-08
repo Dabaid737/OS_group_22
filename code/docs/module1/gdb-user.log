@@ -1,0 +1,53 @@
+$ riscv64-unknown-elf-gdb -q -nx -batch -x /home/zhang_yijun/lab5/docs/module1/gdb-user.gdb
+The target architecture is set to "riscv:rv64".
+0x0000000000001000 in ?? ()
+add symbol table from file "obj/__user_syscalltest.out" at
+	.text_addr = 0x800020
+Temporary breakpoint 1 at 0xffffffffc0200f38: file kern/trap/trapentry.S, line 144.
+
+Temporary breakpoint 1, forkrets () at kern/trap/trapentry.S:144
+144	    move sp, a0
+Temporary breakpoint 2 at 0x800150: file user/libs/syscall.c, line 19.
+
+Temporary breakpoint 2, syscall (arg5=0, arg4=0, arg3=0, arg2=0, arg1=0, num=18) at user/libs/syscall.c:19
+19	    asm volatile ("ecall"
+USER ecall: pc=0x800150 a0=0x12 a1=0 a2=0 a3=0 a4=0 a5=0 sp=0x7fffffd0
+Temporary breakpoint 3 at 0x800154: file user/libs/syscall.c, line 24.
+
+Temporary breakpoint 3, sys_getpid () at user/libs/syscall.c:24
+24	    return (intptr_t)a0;
+USER returned: pc=0x800154 a0=0x2 sp=0x7fffffd0
+Temporary breakpoint 4 at 0x8000fa: file user/libs/syscall.c, line 19.
+
+Temporary breakpoint 4, syscall (arg5=0, arg4=0, arg3=0, arg2=0, arg1=18446744073709551615, num=3) at user/libs/syscall.c:19
+19	    asm volatile ("ecall"
+USER wait(-1,NULL): a0=0x3 a1=0xffffffffffffffff a2=0 a3=0 a4=0 a5=0 sp=0x7fffffd0
+Temporary breakpoint 5 at 0x8000fe: file user/libs/syscall.c, line 24.
+
+Temporary breakpoint 5, sys_wait (pid=pid@entry=-1, store=store@entry=0x0) at user/libs/syscall.c:24
+24	    return (intptr_t)a0;
+USER wait(-1,NULL) result: a0=0xfffffffffffffffe sp=0x7fffffd0
+Temporary breakpoint 6 at 0x8000fa: file user/libs/syscall.c, line 19.
+
+Temporary breakpoint 6, syscall (arg5=0, arg4=0, arg3=0, arg2=3221225472, arg1=0, num=3) at user/libs/syscall.c:19
+19	    asm volatile ("ecall"
+USER wait(0,bad_pointer): a0=0x3 a1=0 a2=0xc0000000 a3=0 a4=0 a5=0 sp=0x7fffffd0
+Temporary breakpoint 7 at 0x8000fe: file user/libs/syscall.c, line 24.
+
+Temporary breakpoint 7, sys_wait (pid=pid@entry=0, store=store@entry=0xc0000000) at user/libs/syscall.c:24
+24	    return (intptr_t)a0;
+USER wait(0,bad_pointer) result: a0=0xfffffffffffffffd sp=0x7fffffd0
+Temporary breakpoint 8 at 0x800114: file user/libs/syscall.c, line 19.
+
+Temporary breakpoint 8, syscall (arg5=0, arg4=16, arg3=18446744073709551608, arg2=8, arg1=8393072, num=4) at user/libs/syscall.c:19
+19	    asm volatile ("ecall"
+USER exec(high_pointer): a0=0x4 a1=0x801170 a2=0x8 a3=0xfffffffffffffff8 a4=0x10 a5=0 sp=0x7fffffd0
+Temporary breakpoint 9 at 0x800118: file user/libs/syscall.c, line 24.
+
+Temporary breakpoint 9, sys_exec (name=name@entry=0x801170 <name> "invalid", len=len@entry=8, binary=binary@entry=0xfffffffffffffff8 <error: Cannot access memory at address 0xfffffffffffffff8>, size=size@entry=16) at user/libs/syscall.c:24
+24	    return (intptr_t)a0;
+USER exec(high_pointer) result: a0=0xfffffffffffffffd sp=0x7fffffd0
+PASS user GDB
+[Inferior 1 (process 1) detached]
+
+exit status: 0

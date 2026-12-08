@@ -1,0 +1,3 @@
+$ cc -D__riscv=1 -D__riscv_xlen=64 -O2 -g -Wall -Werror -fno-builtin -ffunction-sections -fdata-sections -I/tmp/lab5-module1-53ygq3e0/native-include -I/home/zhang_yijun/lab5/libs -I/home/zhang_yijun/lab5/kern/debug -I/home/zhang_yijun/lab5/kern/driver -I/home/zhang_yijun/lab5/kern/trap -I/home/zhang_yijun/lab5/kern/mm -I/home/zhang_yijun/lab5/kern/sync -I/home/zhang_yijun/lab5/kern/process -I/home/zhang_yijun/lab5/kern/schedule -I/home/zhang_yijun/lab5/kern/syscall /home/zhang_yijun/lab5/tools/test_module1.c /home/zhang_yijun/lab5/kern/syscall/syscall.c /home/zhang_yijun/lab5/kern/mm/vmm.c -Wl,--gc-sections -o /tmp/lab5-module1-53ygq3e0/native-test
+
+exit status: 0

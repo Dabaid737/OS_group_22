@@ -1,0 +1,170 @@
+Lab5 成员 A：COW 写缺页与内核用户缓冲区写回
+日期：2026-11-28，Asia/Shanghai；具体执行时间及工具版本见 environment.txt。
+
+一、交付范围与接口状态
+
+已修改：
+  kern/trap/trap.c：在 exception_handler 中接入用户存储缺页。
+  kern/mm/mmu.h：定义 PTE_COW = 0x100，即 PTE_SOFT 的 bit 8。
+  kern/mm/vmm.h、vmm.c：共享拆页规则、带错误码的用户写回、兼容原 bool 接口。
+  kern/mm/pmm.h、pmm.c：映射替换、解除映射、页表回收采用一致的关中断临界区。
+  kern/syscall/syscall.c：wait 写缓冲区预检查接受合法 COW，不在预检查中拆页。
+
+可复现测试：tools/check_cow.py、tools/test_cow.c。
+原有回归脚本 tools/check_module1.py 为单线程本机测试提供临时 sync.h 替身；
+tools/test_module1.c 新增跨页 COW wait 缓冲区预检查，确认检查不修改 PTE。
+关中断、mm 锁及真实页引用的验收由 RISC-V/QEMU 测试承担。
+
+本地接口已经固定。成员 C 的生产地址空间复制仍未实现，以下是供 C 合入的
+契约，尚未获得成员 C 的确认；不能把测试夹具构造的共享页记为真实 fork 通过。
+没有修改 copy_mm，也没有用测试桩补齐生产 do_exit/do_wait。
+
+二、成员 C 的合入契约
+
+标记：
+  PTE_COW = 0x100；PTE_SOFT 另一位 0x200 保持原值，不占用物理页号字段。
+  合法 COW 叶项要求 V=1、U=1、R=1、W=0、COW=1；X 可以是 0 或 1。
+  只给原本可写的私有映射打标记。真正只读页保持 COW=0，不能因 VM_WRITE
+  或 page_ref>1 就提升写权限。RISC-V 不允许 W=1、R=0 的叶项。
+  已经 COW 的映射再次复制时继续共享，新增映射才增加一次物理页引用。
+  C 应把父、子私有映射都清 W、置 COW，并在返回用户态前刷新父地址的 TLB。
+  如中途失败，应撤销已经发布的子映射；父页保留合法 COW 状态也可由 A 恢复。
+
+解析入口：
+  int cow_resolve(struct mm_struct *mm, uintptr_t addr);
+  addr 是原始故障地址，函数内部按 PGSIZE 向下对齐。
+  0          已恢复写映射，或者等待 mm 锁期间该虚拟地址已合法恢复可写。
+  -E_INVAL   无效 mm/地址/VMA、保护页、空映射、只读/无标记/不合法 PTE，
+             或等待锁期间映射被撤销。保持原有异常处理语义。
+  -E_NO_MEM  分配失败，或 page_insert 更新失败；故障页原映射与引用保持不变。
+  入口不调用 do_exit、不改变 trapframe。调用者不能预先持有 mm_lock。
+
+异常入口策略：
+  只在 !trap_in_kernel(tf)、CAUSE_STORE_PAGE_FAULT、current/current->mm 有效时
+  调用解析器，地址取 tf->tval。返回 0 时直接返回，不增加 tf->epc。
+  -E_NO_MEM 调用 do_exit(-E_NO_MEM)，把退出和后续父进程回收交给进程模块。
+  其他失败走既有用户异常分支：打印 trapframe、do_exit(-E_KILLED)。
+  读缺页、取指缺页、内核异常不进入 COW 解析；内核异常沿用原 panic 等规则。
+
+同步和引用：
+  本工程为单 hart 内核。解析器先在关中断区内检查 VMA 与候选 PTE，只保存
+  PTE 数值；lock_mm 可能 schedule，取锁后再次关中断、重新 get_pte，并核对
+  VMA、当前物理页、权限与正引用。其他线程可能已拆出新的可写 PPN，此时应
+  刷新后重试，不能因 PPN 不同就退出。禁止跨越取锁解引用旧 ptep 或旧 Page。
+  mm_lock 串行化同一 mm；关中断保护不同 mm 对同一物理页的引用操作。
+  page_insert/page_remove/unmap_range/exit_range 已在内部保护映射、引用与回收。
+  C 的多项操作仍须在外层持源 mm_lock 并统一关中断，覆盖父页降权、子页发布、
+  引用维护和必要的失败回滚；新建子 mm 尚未公开。未来 VMA 修改/取消映射也须
+  按此约定持 mm_lock，不能在半更新状态主动调度。该约定不提供 SMP 同步。
+  独占恢复只修改 PTE，page_ref 不变；拆页只由 page_insert 管理新旧映射引用。
+  页表回收先取消非叶项并 sfence.vma，再释放页表页。exit_range 额外检查整个
+  上级表，避免回收某一 VMA 时误释放仍覆盖其他 VMA 的上级表。
+
+地址空间共享：
+  CLONE_VM 仍应由 C 复用同一 mm 并调整 mm_count，不按线程数增加物理页的
+  映射引用，不应主动给这个共享 mm 的普通可写映射打 COW。A 没有改动该模式。
+  当前 copy_mm 对用户 mm 仍返回 -E_UNIMP，故真实共享模式尚待 C 验收。
+
+三、内核向用户缓冲区写回
+
+  int copy_to_user_checked(mm, dst, src, len);
+  返回 0 / -E_INVAL / -E_NO_MEM。src 是调用方可信、可读取的源缓冲区。
+  bool copy_to_user(mm, dst, src, len) 保留原 ABI：成功 1、失败 0。
+  两个入口都自行持 mm_lock，不能由调用方重复持锁。
+
+  先拒绝零长度和端点加法溢出，再检查整个用户区间的 VMA 写权限与栈保护页。
+  第一遍检查所有驻留 PTE：V/U/R，加普通 W 或合法 COW。任一空映射、只读页、
+  非用户项等都直接报错，不创建页表，不提前修改前面的合法 COW 页。
+  第二遍调用与写缺页相同的锁内解析规则，准备所有目标页的可写映射。
+  全部通过后才逐页经 page2kva 的内核直接映射复制，设置 A/D，避免 S 态写缺页。
+  持锁及关中断一直覆盖到数据复制结束，防止检查后目标映射被取消。
+  mm==NULL 时保留原来仅接受有效内核目标区间的约定。
+
+  如果第二页准备时内存不足，第一页面已成功生成的私有副本可以保留，但所有
+  目标页数据尚未写入；失败页原映射不变，未发布的临时页立即释放。已发布副本
+  属于正常映射，由以后解除映射/退出回收，不是泄漏。
+  sys_wait 的前置检查现在允许 COW；真正写回的 do_wait 必须在消费/回收子进程
+  状态之前调用安全写回入口并检查结果，不能直接 *code_store 赋值。
+  若需要区分地址错误和内存不足，调用 checked 入口并传回对应负错误码。
+
+四、成员 B 的分支验收条件
+
+分支                  PTE/物理页与引用                          epc/错误
+共享页先写            当前 PPN 改变，W=1/COW=0/A=D=1；           原 epc 重试
+                      对方 PTE 不变；旧 ref:2->1，新 ref:0->1；
+                      数据页分配 1 页，空闲数减少 1。
+独占 COW              PPN 不变，W=1/COW=0/A=D=1；               原 epc 重试
+                      ref 始终 1，可用页数不变，不额外 alloc。
+锁期间已恢复          合法用户可写项，ref 为正；PPN 可已改变；    原 epc 重试
+                      只刷新 TLB，不重复拆页。
+锁期间撤销/回收       重新 get_pte 发现映射/页表已消失；         -E_INVAL，回旧路径
+                      不访问缓存 ptep，不分配新页。
+无效/真正只读         不增加 W/COW、不分配、不改变引用；         -E_KILLED
+                      包括越界、VMA 不可写、栈首保护页、
+                      缺 V/U/R、非叶项、W/COW 同置、空映射。
+读/取指缺页           不进入 COW，不修改原 PTE/ref/空闲数。      旧路径 -E_KILLED
+内核存储缺页          不调用 cow_resolve，原内核异常分支。        原 panic 规则
+分配失败              保留故障映射与共享内容，ref 仍为 2。        用户指令退出 -4
+映射提交失败          临时副本释放，PTE/ref/空闲数回到调用前。    用户指令退出 -4
+内核写回失败          全区间不写入数据；失败页 PTE 不变。         错误返回调用者
+
+成功必须保留原 U/R/X 与另一软件位，不把真正只读页升级为可写；两条正常成功
+路径都刷新目标地址 TLB。PTE_W 清零时，VM_WRITE 可以继续为 1，这是 COW 的正常状态。
+
+五、实测结果与证据
+
+执行：python3 tools/check_cow.py --keep，退出状态 0。
+隔离目录只注入 tools/test_cow.c，并在 vmm_init 后运行；生产树不注入任何桩。
+使用真实 get_pte、page_insert/page_remove、first-fit 分配器、页引用及异常入口。
+共享映射由测试夹具构造；调度竞争和 page_insert 失败用仅在临时内核链接的
+--wrap=schedule / --wrap=page_insert 注入。OOM 测试实际耗尽所有剩余物理页。
+测试中的 do_exit 仅记录合成异常的退出码，最终硬件用例关机，不实现僵尸回收。
+
+已通过（summary.txt、qemu.log）：
+  1. 父先写、子先写两种顺序，初始 ref=2，拆页后 1+1；整页内容先相等，
+     写入后双方内容独立。R/X/U/bit9 保留。合成故障 epc=0x800102 前后不变。
+  2. 对方解除映射后 ref=1，原页就地恢复写权，空闲页数不变。
+  3. 越界、无 mm/pgdir、空映射、真正只读、VMA 权限、栈保护页、无效 PTE、
+     读/取指缺页均不误解析 COW，原 PTE/ref/页数保持不变。
+  4. 等待锁时原页就地恢复或另一线程已拆出新 PPN，均直接成功且不重复分配；
+     若页表已回收，安全返回 -E_INVAL。
+  5. 跨页 copy_to_user 两页均拆开；第二页只读/缺失时第一页面不提前拆开。
+     第二页提交失败时无任何目标数据写入；临时页被回收，第一页面私有副本合法。
+     兼容 bool 成功/失败及 mm==NULL 内核缓冲区路径。
+  6. 实际内存耗尽后用户 COW 异常传出退出码 -4；内核写回返回 -E_NO_MEM，
+     原映射/ref=2/共享内容不变。恢复内存并清理映射后可用页数回到基线。
+  7. 已有 COW 的三级共享 ref=3->2->1，连续 8 轮复制/拆页/解除映射后回到基线。
+     对一个页表区域做 exit_range 后，另一个仍有映射的区域保持有效。
+
+真实 U 态硬件用例（gdb.log、gdb.gdb）：
+  store 位于 0x800000，tval=0x200040，cause=15，保存 status 的 SPP=0。
+  解析前 PTE=0x2013bd13，PA=0x804ef000，标志=0x113，ref=2，free=31498。
+  解析后 PTE=0x2013d8d7，PA=0x804f6000，标志=0xd7，旧 ref=1，free=31497。
+  GDB 在 exception_handler 返回后确认 epc 仍是 0x800000。
+  sret 后原 sd 成功写入 0x123456789abcdef0；对方页仍为 0x5a5a5a5a5a5a5a5a。
+  后续 0x80000c 的 exit ecall 在内核保存 epc=0x800010；未跳过原写指令。
+  最终清理后 free=31507，与本次基线 31507 完全相同。
+  这些地址/页数来自本次镜像，源码变化后可能移动，验收按前后关系判断。
+  内核 panic 分支本次仅做源码复核，未单独执行；真实父进程回收尚未验收。
+
+六、生产依赖与回归状态
+
+make -j2：退出 2。修改的生产文件编译通过，链接仍缺 do_exit、do_wait、do_yield、
+do_kill，详见 production-build.log。copy_mm 用户路径仍为 -E_UNIMP；dup_mmap、
+copy_range 等 C 的生产复制逻辑未齐。真实 fork/CLONE_VM、退出、wait 状态回写及
+僵尸回收是联调依赖，不能把上述夹具测试计为这些功能通过。
+
+原有回归：
+  python3 tools/check_module1.py --logs /tmp/lab5-cow-module1-final
+  退出 2：62 项本机断言、隔离 hello/pgdir/exectest/syscalltest、两次 GDB 会话通过；
+  生产链接及依赖真实 fork 的 exit/badarg 保持 BLOCKED。
+  汇总和关键日志保存在 module1-regression/；原 docs/module1 历史记录未覆盖。
+
+C 与进程模块合入后，B 还应执行真实 fork（包括再次 fork 已有 COW）、双方先写、
+共享方退出后的就地恢复、CLONE_VM、真实 OOM 子进程 wait/reap，核对 PTE、ref、
+可用页数及用户可见的退出码；do_wait 写回失败不得提前消费子进程状态。
+
+复现与源码核对：
+  python3 tools/check_cow.py --keep
+  sha256sum -c docs/cow/sources.sha256
+  --keep 保留隔离内核供调试；目录见 summary.txt，普通运行不保留临时源码。

@@ -1,0 +1,11 @@
+PASS native dispatcher/VMA checks (recorded process dependencies)
+BLOCKED production link: do_exit, do_kill, do_wait, do_yield
+PASS hello (isolated fixture)
+BLOCKED exit: real copy_mm returns -E_UNIMP for user fork (isolated fixture)
+BLOCKED badarg: real copy_mm returns -E_UNIMP for user fork (isolated fixture)
+PASS pgdir (isolated fixture)
+PASS exectest (isolated fixture)
+PASS syscalltest (isolated fixture)
+PASS two GDB sessions (isolated fixture)
+NOT VERIFIED: real wait status copy/reaping, successful user fork, kill and scheduler lifecycle
+Acceptance exit status: 2

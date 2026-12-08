@@ -1,0 +1,8 @@
+$ /tmp/lab5-module1-mrcjgp0p/native-test
+PASS dispatch: full-width IDs, signed returns, process arguments, fork forwarding
+PASS wait validation: null, sizeof(int), overflow, VMA, guard, cross-page PTE permissions
+PASS exec validation: argument order/width, cross-page reads, replacement frame preservation
+PASS pgdir: actual user leaves and actual permissions; no address space
+PASS module1 native: 59 assertions (process operations are test doubles)
+
+exit status: 0
